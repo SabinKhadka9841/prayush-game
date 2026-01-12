@@ -1,0 +1,13 @@
+{
+  "name": "prayush-adventure",
+  "version": "1.0.0",
+  "description": "Prayush Adventure - A Metal Slug-style action platformer",
+  "scripts": {
+    "dev": "npx serve public",
+    "build": "echo 'Static site - no build needed'",
+    "start": "npx serve public"
+  },
+  "keywords": ["game", "platformer", "phaser", "action"],
+  "author": "Prayush",
+  "license": "MIT"
+}

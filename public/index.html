@@ -1,0 +1,2129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Pixel Heroes Adventure</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        html, body {
+            background: #1a1a2e;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            touch-action: none;
+        }
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        #game-container {
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+        }
+        canvas {
+            image-rendering: pixelated !important;
+            image-rendering: crisp-edges !important;
+        }
+        #loading {
+            color: #f4e8c1;
+            font-family: monospace;
+            font-size: 16px;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+        }
+        #loading .dots::after {
+            content: '';
+            animation: dots 1.5s steps(4, end) infinite;
+        }
+        @keyframes dots {
+            0%, 20% { content: ''; }
+            40% { content: '.'; }
+            60% { content: '..'; }
+            80%, 100% { content: '...'; }
+        }
+        #touch-controls {
+            display: none;
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            height: 160px;
+            z-index: 100;
+            pointer-events: none;
+        }
+        .touch-btn {
+            position: absolute;
+            width: 56px;
+            height: 56px;
+            background: rgba(244, 232, 193, 0.15);
+            border: 2px solid rgba(244, 232, 193, 0.3);
+            border-radius: 8px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: monospace;
+            font-size: 18px;
+            color: #f4e8c1;
+            pointer-events: auto;
+            user-select: none;
+        }
+        .touch-btn:active, .touch-btn.pressed {
+            background: rgba(244, 232, 193, 0.4);
+            transform: scale(0.95);
+        }
+        #btn-left { left: 16px; bottom: 50px; }
+        #btn-right { left: 80px; bottom: 50px; }
+        #btn-jump { right: 16px; bottom: 80px; }
+        #btn-shoot { right: 80px; bottom: 50px; }
+        #btn-special { right: 16px; bottom: 16px; font-size: 14px; }
+        @media (max-width: 800px), (pointer: coarse) {
+            #touch-controls { display: block; }
+        }
+    </style>
+</head>
+<body>
+    <div id="game-container"></div>
+    <div id="loading">
+        <div>~ PIXEL HEROES ~</div>
+        <div style="margin-top: 12px;">Loading<span class="dots"></span></div>
+    </div>
+
+    <div id="touch-controls">
+        <div id="btn-left" class="touch-btn">←</div>
+        <div id="btn-right" class="touch-btn">→</div>
+        <div id="btn-jump" class="touch-btn">▲</div>
+        <div id="btn-shoot" class="touch-btn">○</div>
+        <div id="btn-special" class="touch-btn">★</div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
+    <script>
+window.onload = function() {
+    if (typeof Phaser === 'undefined') {
+        document.getElementById('loading').innerHTML = '<div style="color:#e85a4f">Failed to load</div>';
+        return;
+    }
+
+    // ===== GAME CONFIG =====
+    const GAME_W = 400;
+    const GAME_H = 240;
+    const SCALE = 3;
+    const GRAVITY = 500;
+
+    // ===== COLOR PALETTES =====
+    const PAL = {
+        skin: [0xffe4c4, 0xf4d4a5, 0xd4a574, 0xa67c52, 0x6b4423],
+        hair: {
+            white: [0xe8e8e8, 0xc0c0c0, 0x909090],
+            pink: [0xffb6c1, 0xff69b4, 0xdb7093],
+            brown: [0xd2691e, 0x8b4513, 0x5d3a1a],
+            red: [0xcd5c5c, 0xb22222, 0x8b0000]
+        },
+        blue: [0x6495ed, 0x4169e1, 0x1e3a8a, 0x0a1628],
+        purple: [0x9370db, 0x8a2be2, 0x4b0082, 0x2d0047],
+        green: [0x90ee90, 0x32cd32, 0x228b22, 0x006400],
+        brown: [0xdeb887, 0xd2691e, 0x8b4513, 0x3d2914],
+        gray: [0xdcdcdc, 0xa9a9a9, 0x696969, 0x2f2f2f],
+        red: [0xff6b6b, 0xdc143c, 0x8b0000],
+        gold: [0xffd700, 0xffa500, 0xcd853f],
+        cyan: [0x00ffff, 0x00ced1, 0x008b8b],
+        black: [0x1a1a2e, 0x0f0f1a],
+        white: 0xffffff
+    };
+
+    // ===== CHARACTER DEFINITIONS =====
+    const CHARACTERS = {
+        mage: {
+            name: 'ARCANE MAGE',
+            desc: 'Shield & Cannon',
+            color: PAL.purple[1],
+            stats: { hp: 4, speed: 70, attackSpeed: 600, damage: 2 },
+            abilities: {
+                primary: 'Energy Cannon',
+                special: 'Magic Shield',
+                ultimate: 'Arcane Blast'
+            }
+        },
+        gunner: {
+            name: 'STORM GUNNER',
+            desc: 'Rapid Fire',
+            color: PAL.hair.pink[1],
+            stats: { hp: 3, speed: 90, attackSpeed: 200, damage: 1 },
+            abilities: {
+                primary: 'Rifle Shot',
+                special: 'Grenade',
+                ultimate: 'Bullet Storm'
+            }
+        },
+        archer: {
+            name: 'FOREST ARCHER',
+            desc: 'Precision Shots',
+            color: PAL.green[1],
+            stats: { hp: 3, speed: 85, attackSpeed: 400, damage: 1 },
+            abilities: {
+                primary: 'Arrow Shot',
+                special: 'Poison Arrow',
+                ultimate: 'Arrow Rain'
+            }
+        },
+        warrior: {
+            name: 'BLADE DANCER',
+            desc: 'Melee Combat',
+            color: PAL.red[1],
+            stats: { hp: 5, speed: 80, attackSpeed: 300, damage: 2 },
+            abilities: {
+                primary: 'Sword Slash',
+                special: 'Dash Strike',
+                ultimate: 'Blade Storm'
+            }
+        }
+    };
+
+    // ===== STAGE DEFINITIONS =====
+    const STAGES = [
+        { name: 'ENCHANTED FOREST', sky: 0x87ceeb, ground: 0x228b22, length: 1200, theme: 'forest' },
+        { name: 'VOLCANIC RUINS', sky: 0xff6347, ground: 0x8b0000, length: 1400, theme: 'volcano' },
+        { name: 'CRYSTAL CAVES', sky: 0x4169e1, ground: 0x483d8b, length: 1600, theme: 'crystal' },
+        { name: 'DARK CASTLE', sky: 0x2f1f4c, ground: 0x1a0a2e, length: 1800, theme: 'castle' },
+        { name: 'SKY FORTRESS', sky: 0x87ceeb, ground: 0x708090, length: 2000, theme: 'sky' }
+    ];
+
+    // ===== SAVE SYSTEM =====
+    let gameData = {
+        coins: 0,
+        selectedChar: 'mage',
+        stage: 1,
+        score: 0,
+        highScore: 0,
+        unlockedChars: ['mage'],
+        unlockedStages: [true, false, false, false, false]
+    };
+    try {
+        const s = localStorage.getItem('pixelHeroes');
+        if (s) gameData = { ...gameData, ...JSON.parse(s) };
+    } catch(e) {}
+    const save = () => { try { localStorage.setItem('pixelHeroes', JSON.stringify(gameData)); } catch(e) {} };
+
+    // ===== TOUCH CONTROLS =====
+    const touch = { left: false, right: false, jump: false, shoot: false, special: false };
+    window.touchState = touch;
+
+    // ===== BOOT SCENE =====
+    class BootScene extends Phaser.Scene {
+        constructor() { super('Boot'); }
+
+        create() {
+            this.createAllSprites();
+            document.getElementById('loading').style.display = 'none';
+            this.scene.start('Menu');
+        }
+
+        px(g, x, y, c, s = 1) {
+            g.fillStyle(c);
+            g.fillRect(x * s, y * s, s, s);
+        }
+
+        createAllSprites() {
+            const g = this.make.graphics({ add: false });
+            const px = (x, y, c, s = 1) => { g.fillStyle(c); g.fillRect(x * s, y * s, s, s); };
+
+            // ===== MAGE CHARACTER (Shield + Cannon) =====
+            for (let f = 0; f < 4; f++) {
+                g.clear();
+                const legL = [0, 2, 0, -2][f];
+                const legR = [0, -2, 0, 2][f];
+                const bob = [0, -1, 0, -1][f];
+
+                // Robe/Coat (Purple with gold trim)
+                for (let y = 10; y <= 18; y++) {
+                    for (let x = 6; x <= 17; x++) {
+                        px(x, y + bob, PAL.purple[1], 2);
+                    }
+                }
+                // Gold trim on robe
+                for (let y = 10; y <= 18; y++) {
+                    px(6, y + bob, PAL.gold[0], 2);
+                    px(17, y + bob, PAL.gold[0], 2);
+                }
+                px(7, 18 + bob, PAL.gold[0], 2);
+                px(16, 18 + bob, PAL.gold[0], 2);
+
+                // Head (white/silver hair)
+                for (let i = 8; i <= 15; i++) px(i, 3 + bob, PAL.hair.white[0], 2);
+                for (let i = 7; i <= 16; i++) px(i, 4 + bob, PAL.hair.white[0], 2);
+                for (let i = 7; i <= 16; i++) px(i, 5 + bob, PAL.hair.white[1], 2);
+                // Face
+                for (let i = 8; i <= 15; i++) px(i, 6 + bob, PAL.skin[1], 2);
+                for (let i = 8; i <= 15; i++) px(i, 7 + bob, PAL.skin[1], 2);
+                for (let i = 9; i <= 14; i++) px(i, 8 + bob, PAL.skin[1], 2);
+                // Eyes (blue glowing)
+                px(9, 6 + bob, 0x00bfff, 2); px(10, 6 + bob, 0x87ceeb, 2);
+                px(13, 6 + bob, 0x00bfff, 2); px(14, 6 + bob, 0x87ceeb, 2);
+
+                // Magic Shield (left side - cyan energy)
+                px(2, 8 + bob, 0x00ffff, 2); px(3, 7 + bob, 0x00ffff, 2);
+                px(4, 6 + bob, 0x00ffff, 2); px(4, 7 + bob, 0x87ffff, 2);
+                px(4, 8 + bob, 0x87ffff, 2); px(4, 9 + bob, 0x87ffff, 2);
+                px(4, 10 + bob, 0x00ffff, 2); px(3, 11 + bob, 0x00ffff, 2);
+                px(2, 10 + bob, 0x00ffff, 2);
+                // Shield glow
+                px(3, 8 + bob, 0xafffff, 2); px(3, 9 + bob, 0xafffff, 2);
+
+                // Cannon arm (right side - big gun)
+                px(18, 9 + bob, PAL.gray[2], 2); px(19, 9 + bob, PAL.gray[2], 2);
+                px(20, 8 + bob, PAL.gray[1], 2); px(20, 9 + bob, PAL.gray[1], 2);
+                px(20, 10 + bob, PAL.gray[1], 2);
+                px(21, 8 + bob, PAL.gray[3], 2); px(21, 9 + bob, PAL.gray[3], 2);
+                px(21, 10 + bob, PAL.gray[3], 2);
+                px(22, 9 + bob, PAL.gray[3], 2); px(23, 9 + bob, PAL.gray[2], 2);
+
+                // Legs
+                px(9, 19 + legL, PAL.purple[2], 2); px(9, 20 + legL, PAL.brown[2], 2);
+                px(14, 19 + legR, PAL.purple[2], 2); px(14, 20 + legR, PAL.brown[2], 2);
+
+                g.generateTexture('mage_walk_' + f, 48, 44);
+            }
+
+            // Mage idle
+            for (let f = 0; f < 2; f++) {
+                g.clear();
+                const bob = f;
+                // Robe
+                for (let y = 10; y <= 18; y++) {
+                    for (let x = 6; x <= 17; x++) px(x, y + bob, PAL.purple[1], 2);
+                }
+                for (let y = 10; y <= 18; y++) {
+                    px(6, y + bob, PAL.gold[0], 2); px(17, y + bob, PAL.gold[0], 2);
+                }
+                // Hair
+                for (let i = 8; i <= 15; i++) px(i, 3 + bob, PAL.hair.white[0], 2);
+                for (let i = 7; i <= 16; i++) px(i, 4 + bob, PAL.hair.white[0], 2);
+                for (let i = 7; i <= 16; i++) px(i, 5 + bob, PAL.hair.white[1], 2);
+                // Face
+                for (let i = 8; i <= 15; i++) px(i, 6 + bob, PAL.skin[1], 2);
+                for (let i = 8; i <= 15; i++) px(i, 7 + bob, PAL.skin[1], 2);
+                for (let i = 9; i <= 14; i++) px(i, 8 + bob, PAL.skin[1], 2);
+                px(9, 6 + bob, 0x00bfff, 2); px(10, 6 + bob, 0x87ceeb, 2);
+                px(13, 6 + bob, 0x00bfff, 2); px(14, 6 + bob, 0x87ceeb, 2);
+                // Shield
+                px(2, 8 + bob, 0x00ffff, 2); px(3, 7 + bob, 0x00ffff, 2);
+                px(4, 6 + bob, 0x00ffff, 2); px(4, 7 + bob, 0x87ffff, 2);
+                px(4, 8 + bob, 0x87ffff, 2); px(4, 9 + bob, 0x87ffff, 2);
+                px(4, 10 + bob, 0x00ffff, 2); px(3, 11 + bob, 0x00ffff, 2);
+                px(3, 8 + bob, 0xafffff, 2); px(3, 9 + bob, 0xafffff, 2);
+                // Cannon
+                px(18, 9 + bob, PAL.gray[2], 2); px(19, 9 + bob, PAL.gray[2], 2);
+                px(20, 8 + bob, PAL.gray[1], 2); px(20, 9 + bob, PAL.gray[1], 2);
+                px(20, 10 + bob, PAL.gray[1], 2);
+                px(21, 8 + bob, PAL.gray[3], 2); px(21, 9 + bob, PAL.gray[3], 2);
+                px(21, 10 + bob, PAL.gray[3], 2); px(22, 9 + bob, PAL.gray[3], 2);
+                // Legs
+                px(9, 19, PAL.purple[2], 2); px(9, 20, PAL.brown[2], 2);
+                px(14, 19, PAL.purple[2], 2); px(14, 20, PAL.brown[2], 2);
+                g.generateTexture('mage_idle_' + f, 48, 44);
+            }
+
+            // ===== GUNNER CHARACTER (Pink hair, rifle) =====
+            for (let f = 0; f < 4; f++) {
+                g.clear();
+                const legL = [0, 2, 0, -2][f];
+                const legR = [0, -2, 0, 2][f];
+                const bob = [0, -1, 0, -1][f];
+
+                // Pink flowing hair
+                for (let i = 6; i <= 17; i++) px(i, 2 + bob, PAL.hair.pink[0], 2);
+                for (let i = 5; i <= 18; i++) px(i, 3 + bob, PAL.hair.pink[0], 2);
+                for (let i = 5; i <= 19; i++) px(i, 4 + bob, PAL.hair.pink[1], 2);
+                for (let i = 6; i <= 19; i++) px(i, 5 + bob, PAL.hair.pink[1], 2);
+                // Hair strands flowing back
+                px(19, 6 + bob, PAL.hair.pink[1], 2); px(20, 7 + bob, PAL.hair.pink[0], 2);
+                px(20, 8 + bob, PAL.hair.pink[1], 2);
+
+                // Face
+                for (let i = 8; i <= 14; i++) px(i, 5 + bob, PAL.skin[0], 2);
+                for (let i = 7; i <= 15; i++) px(i, 6 + bob, PAL.skin[0], 2);
+                for (let i = 7; i <= 15; i++) px(i, 7 + bob, PAL.skin[0], 2);
+                for (let i = 8; i <= 14; i++) px(i, 8 + bob, PAL.skin[0], 2);
+                // Eyes
+                px(9, 6 + bob, PAL.black[0], 2); px(13, 6 + bob, PAL.black[0], 2);
+
+                // Vest/Top (black with white)
+                for (let y = 9; y <= 13; y++) {
+                    for (let x = 7; x <= 16; x++) px(x, y + bob, PAL.gray[3], 2);
+                }
+                px(11, 10 + bob, PAL.white, 2); px(12, 10 + bob, PAL.white, 2);
+
+                // Shorts
+                for (let y = 14; y <= 15; y++) {
+                    for (let x = 8; x <= 15; x++) px(x, y + bob, PAL.gray[3], 2);
+                }
+
+                // Rifle (held out front with pink energy)
+                for (let i = 17; i <= 26; i++) px(i, 10 + bob, PAL.brown[2], 2);
+                for (let i = 17; i <= 26; i++) px(i, 11 + bob, PAL.brown[3], 2);
+                px(26, 9 + bob, PAL.hair.pink[1], 2); // Pink energy glow
+                px(27, 10 + bob, PAL.hair.pink[0], 2);
+                px(27, 11 + bob, PAL.hair.pink[1], 2);
+                // Arms holding rifle
+                px(16, 10 + bob, PAL.skin[0], 2); px(16, 11 + bob, PAL.skin[0], 2);
+
+                // Legs
+                px(9, 16 + legL, PAL.skin[0], 2); px(9, 17 + legL, PAL.skin[0], 2);
+                px(9, 18 + legL, PAL.gray[3], 2);
+                px(14, 16 + legR, PAL.skin[0], 2); px(14, 17 + legR, PAL.skin[0], 2);
+                px(14, 18 + legR, PAL.gray[3], 2);
+
+                g.generateTexture('gunner_walk_' + f, 56, 40);
+            }
+
+            // Gunner idle
+            for (let f = 0; f < 2; f++) {
+                g.clear();
+                const bob = f;
+                // Hair
+                for (let i = 6; i <= 17; i++) px(i, 2 + bob, PAL.hair.pink[0], 2);
+                for (let i = 5; i <= 18; i++) px(i, 3 + bob, PAL.hair.pink[0], 2);
+                for (let i = 5; i <= 19; i++) px(i, 4 + bob, PAL.hair.pink[1], 2);
+                for (let i = 6; i <= 19; i++) px(i, 5 + bob, PAL.hair.pink[1], 2);
+                px(19, 6 + bob, PAL.hair.pink[1], 2); px(20, 7 + bob, PAL.hair.pink[0], 2);
+                // Face
+                for (let i = 8; i <= 14; i++) px(i, 5 + bob, PAL.skin[0], 2);
+                for (let i = 7; i <= 15; i++) px(i, 6 + bob, PAL.skin[0], 2);
+                for (let i = 7; i <= 15; i++) px(i, 7 + bob, PAL.skin[0], 2);
+                for (let i = 8; i <= 14; i++) px(i, 8 + bob, PAL.skin[0], 2);
+                px(9, 6 + bob, PAL.black[0], 2); px(13, 6 + bob, PAL.black[0], 2);
+                // Body
+                for (let y = 9; y <= 13; y++) {
+                    for (let x = 7; x <= 16; x++) px(x, y + bob, PAL.gray[3], 2);
+                }
+                px(11, 10 + bob, PAL.white, 2); px(12, 10 + bob, PAL.white, 2);
+                for (let y = 14; y <= 15; y++) {
+                    for (let x = 8; x <= 15; x++) px(x, y + bob, PAL.gray[3], 2);
+                }
+                // Rifle
+                for (let i = 17; i <= 26; i++) px(i, 10 + bob, PAL.brown[2], 2);
+                for (let i = 17; i <= 26; i++) px(i, 11 + bob, PAL.brown[3], 2);
+                px(16, 10 + bob, PAL.skin[0], 2); px(16, 11 + bob, PAL.skin[0], 2);
+                // Legs
+                px(9, 16, PAL.skin[0], 2); px(9, 17, PAL.skin[0], 2); px(9, 18, PAL.gray[3], 2);
+                px(14, 16, PAL.skin[0], 2); px(14, 17, PAL.skin[0], 2); px(14, 18, PAL.gray[3], 2);
+                g.generateTexture('gunner_idle_' + f, 56, 40);
+            }
+
+            // ===== ARCHER CHARACTER (Cat ears, bow) =====
+            for (let f = 0; f < 4; f++) {
+                g.clear();
+                const legL = [0, 2, 0, -2][f];
+                const legR = [0, -2, 0, 2][f];
+                const bob = [0, -1, 0, -1][f];
+
+                // Cat ears
+                px(6, 1 + bob, PAL.hair.brown[0], 2); px(7, 0 + bob, PAL.hair.brown[0], 2);
+                px(8, 1 + bob, PAL.hair.brown[0], 2);
+                px(15, 1 + bob, PAL.hair.brown[0], 2); px(16, 0 + bob, PAL.hair.brown[0], 2);
+                px(17, 1 + bob, PAL.hair.brown[0], 2);
+                // Inner ear pink
+                px(7, 1 + bob, 0xffb6c1, 2); px(16, 1 + bob, 0xffb6c1, 2);
+
+                // Brown hair
+                for (let i = 7; i <= 16; i++) px(i, 2 + bob, PAL.hair.brown[0], 2);
+                for (let i = 6; i <= 17; i++) px(i, 3 + bob, PAL.hair.brown[0], 2);
+                for (let i = 6; i <= 17; i++) px(i, 4 + bob, PAL.hair.brown[1], 2);
+
+                // Face
+                for (let i = 8; i <= 15; i++) px(i, 5 + bob, PAL.skin[1], 2);
+                for (let i = 7; i <= 16; i++) px(i, 6 + bob, PAL.skin[1], 2);
+                for (let i = 7; i <= 16; i++) px(i, 7 + bob, PAL.skin[1], 2);
+                for (let i = 8; i <= 15; i++) px(i, 8 + bob, PAL.skin[1], 2);
+                // Green eyes
+                px(9, 6 + bob, PAL.green[1], 2); px(14, 6 + bob, PAL.green[1], 2);
+
+                // Green tunic
+                for (let y = 9; y <= 15; y++) {
+                    for (let x = 7; x <= 16; x++) px(x, y + bob, PAL.green[2], 2);
+                }
+                // Belt
+                for (let x = 7; x <= 16; x++) px(x, 13 + bob, PAL.brown[1], 2);
+
+                // Bow (held to side, drawing)
+                // Bow curve
+                px(2, 6 + bob, PAL.brown[1], 2);
+                px(1, 7 + bob, PAL.brown[1], 2); px(1, 8 + bob, PAL.brown[1], 2);
+                px(1, 9 + bob, PAL.brown[1], 2); px(1, 10 + bob, PAL.brown[1], 2);
+                px(1, 11 + bob, PAL.brown[1], 2); px(1, 12 + bob, PAL.brown[1], 2);
+                px(2, 13 + bob, PAL.brown[1], 2);
+                // Bow string
+                px(2, 7 + bob, PAL.green[0], 2); px(3, 8 + bob, PAL.green[0], 2);
+                px(4, 9 + bob, PAL.green[0], 2); px(4, 10 + bob, PAL.green[0], 2);
+                px(3, 11 + bob, PAL.green[0], 2); px(2, 12 + bob, PAL.green[0], 2);
+                // Arrow
+                px(5, 9 + bob, PAL.brown[0], 2); px(6, 9 + bob, PAL.brown[0], 2);
+                px(4, 9 + bob, PAL.gray[1], 2); // arrowhead
+                // Arm holding bow
+                px(5, 10 + bob, PAL.skin[1], 2); px(6, 10 + bob, PAL.skin[1], 2);
+
+                // Legs
+                px(9, 16 + legL, PAL.green[3], 2); px(9, 17 + legL, PAL.brown[2], 2);
+                px(14, 16 + legR, PAL.green[3], 2); px(14, 17 + legR, PAL.brown[2], 2);
+
+                g.generateTexture('archer_walk_' + f, 40, 38);
+            }
+
+            // Archer idle
+            for (let f = 0; f < 2; f++) {
+                g.clear();
+                const bob = f;
+                // Cat ears
+                px(6, 1 + bob, PAL.hair.brown[0], 2); px(7, 0 + bob, PAL.hair.brown[0], 2);
+                px(8, 1 + bob, PAL.hair.brown[0], 2);
+                px(15, 1 + bob, PAL.hair.brown[0], 2); px(16, 0 + bob, PAL.hair.brown[0], 2);
+                px(17, 1 + bob, PAL.hair.brown[0], 2);
+                px(7, 1 + bob, 0xffb6c1, 2); px(16, 1 + bob, 0xffb6c1, 2);
+                // Hair
+                for (let i = 7; i <= 16; i++) px(i, 2 + bob, PAL.hair.brown[0], 2);
+                for (let i = 6; i <= 17; i++) px(i, 3 + bob, PAL.hair.brown[0], 2);
+                for (let i = 6; i <= 17; i++) px(i, 4 + bob, PAL.hair.brown[1], 2);
+                // Face
+                for (let i = 8; i <= 15; i++) px(i, 5 + bob, PAL.skin[1], 2);
+                for (let i = 7; i <= 16; i++) px(i, 6 + bob, PAL.skin[1], 2);
+                for (let i = 7; i <= 16; i++) px(i, 7 + bob, PAL.skin[1], 2);
+                for (let i = 8; i <= 15; i++) px(i, 8 + bob, PAL.skin[1], 2);
+                px(9, 6 + bob, PAL.green[1], 2); px(14, 6 + bob, PAL.green[1], 2);
+                // Body
+                for (let y = 9; y <= 15; y++) {
+                    for (let x = 7; x <= 16; x++) px(x, y + bob, PAL.green[2], 2);
+                }
+                for (let x = 7; x <= 16; x++) px(x, 13 + bob, PAL.brown[1], 2);
+                // Bow
+                px(2, 6 + bob, PAL.brown[1], 2);
+                px(1, 7 + bob, PAL.brown[1], 2); px(1, 8 + bob, PAL.brown[1], 2);
+                px(1, 9 + bob, PAL.brown[1], 2); px(1, 10 + bob, PAL.brown[1], 2);
+                px(1, 11 + bob, PAL.brown[1], 2); px(1, 12 + bob, PAL.brown[1], 2);
+                px(2, 13 + bob, PAL.brown[1], 2);
+                px(2, 9 + bob, PAL.green[0], 2); px(2, 10 + bob, PAL.green[0], 2);
+                px(5, 10 + bob, PAL.skin[1], 2);
+                // Legs
+                px(9, 16, PAL.green[3], 2); px(9, 17, PAL.brown[2], 2);
+                px(14, 16, PAL.green[3], 2); px(14, 17, PAL.brown[2], 2);
+                g.generateTexture('archer_idle_' + f, 40, 38);
+            }
+
+            // ===== WARRIOR CHARACTER (Dual blades, red hair) =====
+            for (let f = 0; f < 4; f++) {
+                g.clear();
+                const legL = [0, 2, 0, -2][f];
+                const legR = [0, -2, 0, 2][f];
+                const bob = [0, -1, 0, -1][f];
+                const swing = [0, 2, 4, 2][f];
+
+                // Flowing red hair
+                for (let i = 6; i <= 17; i++) px(i, 2 + bob, PAL.hair.red[0], 2);
+                for (let i = 5; i <= 18; i++) px(i, 3 + bob, PAL.hair.red[0], 2);
+                for (let i = 5; i <= 20; i++) px(i, 4 + bob, PAL.hair.red[1], 2);
+                for (let i = 6; i <= 21; i++) px(i, 5 + bob, PAL.hair.red[1], 2);
+                for (let i = 17; i <= 22; i++) px(i, 6 + bob, PAL.hair.red[2], 2);
+                for (let i = 18; i <= 22; i++) px(i, 7 + bob, PAL.hair.red[2], 2);
+
+                // Face
+                for (let i = 8; i <= 14; i++) px(i, 5 + bob, PAL.skin[1], 2);
+                for (let i = 7; i <= 15; i++) px(i, 6 + bob, PAL.skin[1], 2);
+                for (let i = 7; i <= 15; i++) px(i, 7 + bob, PAL.skin[1], 2);
+                for (let i = 8; i <= 14; i++) px(i, 8 + bob, PAL.skin[1], 2);
+                // Eyes (determined look)
+                px(9, 6 + bob, PAL.red[1], 2); px(13, 6 + bob, PAL.red[1], 2);
+
+                // Armor/outfit
+                for (let y = 9; y <= 14; y++) {
+                    for (let x = 7; x <= 16; x++) px(x, y + bob, PAL.red[2], 2);
+                }
+                // Armor highlights
+                px(10, 10 + bob, PAL.gold[0], 2); px(13, 10 + bob, PAL.gold[0], 2);
+                px(11, 12 + bob, PAL.gold[0], 2); px(12, 12 + bob, PAL.gold[0], 2);
+
+                // Left sword (cyan blade with red energy)
+                px(1, 5 + bob - swing, 0x00ffff, 2); px(2, 6 + bob - swing, 0x00ffff, 2);
+                px(3, 7 + bob - swing, 0x40e0d0, 2); px(4, 8 + bob, 0x40e0d0, 2);
+                px(5, 9 + bob, PAL.brown[1], 2); // handle
+                // Red energy trails
+                px(0, 4 + bob - swing, PAL.red[0], 2); px(1, 4 + bob - swing, PAL.red[0], 2);
+                px(2, 5 + bob - swing, PAL.red[0], 2);
+                // Left arm
+                px(6, 9 + bob, PAL.skin[1], 2); px(6, 10 + bob, PAL.skin[1], 2);
+
+                // Right sword
+                px(22, 5 + bob + swing, 0x00ffff, 2); px(21, 6 + bob + swing, 0x00ffff, 2);
+                px(20, 7 + bob + swing, 0x40e0d0, 2); px(19, 8 + bob, 0x40e0d0, 2);
+                px(18, 9 + bob, PAL.brown[1], 2);
+                // Red energy
+                px(23, 4 + bob + swing, PAL.red[0], 2); px(22, 4 + bob + swing, PAL.red[0], 2);
+                // Right arm
+                px(17, 9 + bob, PAL.skin[1], 2); px(17, 10 + bob, PAL.skin[1], 2);
+
+                // Legs
+                px(9, 15 + legL, PAL.red[2], 2); px(9, 16 + legL, PAL.brown[2], 2);
+                px(14, 15 + legR, PAL.red[2], 2); px(14, 16 + legR, PAL.brown[2], 2);
+
+                g.generateTexture('warrior_walk_' + f, 48, 38);
+            }
+
+            // Warrior idle
+            for (let f = 0; f < 2; f++) {
+                g.clear();
+                const bob = f;
+                // Hair
+                for (let i = 6; i <= 17; i++) px(i, 2 + bob, PAL.hair.red[0], 2);
+                for (let i = 5; i <= 18; i++) px(i, 3 + bob, PAL.hair.red[0], 2);
+                for (let i = 5; i <= 20; i++) px(i, 4 + bob, PAL.hair.red[1], 2);
+                for (let i = 6; i <= 21; i++) px(i, 5 + bob, PAL.hair.red[1], 2);
+                for (let i = 17; i <= 22; i++) px(i, 6 + bob, PAL.hair.red[2], 2);
+                // Face
+                for (let i = 8; i <= 14; i++) px(i, 5 + bob, PAL.skin[1], 2);
+                for (let i = 7; i <= 15; i++) px(i, 6 + bob, PAL.skin[1], 2);
+                for (let i = 7; i <= 15; i++) px(i, 7 + bob, PAL.skin[1], 2);
+                for (let i = 8; i <= 14; i++) px(i, 8 + bob, PAL.skin[1], 2);
+                px(9, 6 + bob, PAL.red[1], 2); px(13, 6 + bob, PAL.red[1], 2);
+                // Body
+                for (let y = 9; y <= 14; y++) {
+                    for (let x = 7; x <= 16; x++) px(x, y + bob, PAL.red[2], 2);
+                }
+                px(10, 10 + bob, PAL.gold[0], 2); px(13, 10 + bob, PAL.gold[0], 2);
+                // Swords at rest
+                px(3, 8 + bob, 0x00ffff, 2); px(4, 9 + bob, 0x40e0d0, 2);
+                px(5, 10 + bob, PAL.brown[1], 2); px(6, 10 + bob, PAL.skin[1], 2);
+                px(20, 8 + bob, 0x00ffff, 2); px(19, 9 + bob, 0x40e0d0, 2);
+                px(18, 10 + bob, PAL.brown[1], 2); px(17, 10 + bob, PAL.skin[1], 2);
+                // Legs
+                px(9, 15, PAL.red[2], 2); px(9, 16, PAL.brown[2], 2);
+                px(14, 15, PAL.red[2], 2); px(14, 16, PAL.brown[2], 2);
+                g.generateTexture('warrior_idle_' + f, 48, 38);
+            }
+
+            // ===== ENEMIES =====
+            // Slime enemy
+            for (let f = 0; f < 2; f++) {
+                g.clear();
+                const squish = f;
+                for (let y = 3 - squish; y <= 8 + squish; y++) {
+                    for (let x = 2 + squish; x <= 10 - squish; x++) {
+                        px(x, y, PAL.green[1], 2);
+                    }
+                }
+                px(4, 5, PAL.white, 2); px(8, 5, PAL.white, 2);
+                px(4, 6, PAL.black[0], 2); px(8, 6, PAL.black[0], 2);
+                g.generateTexture('slime_' + f, 24, 20);
+            }
+
+            // Skeleton enemy
+            for (let f = 0; f < 2; f++) {
+                g.clear();
+                const step = f;
+                // Skull
+                for (let i = 4; i <= 9; i++) px(i, 2, PAL.gray[0], 2);
+                for (let i = 3; i <= 10; i++) px(i, 3, PAL.gray[0], 2);
+                for (let i = 3; i <= 10; i++) px(i, 4, PAL.gray[0], 2);
+                for (let i = 4; i <= 9; i++) px(i, 5, PAL.gray[0], 2);
+                // Eyes
+                px(4, 3, PAL.black[0], 2); px(9, 3, PAL.black[0], 2);
+                px(6, 4, PAL.black[0], 2); px(7, 4, PAL.black[0], 2);
+                // Ribs
+                for (let y = 6; y <= 9; y++) {
+                    px(5, y, PAL.gray[1], 2); px(8, y, PAL.gray[1], 2);
+                    if (y % 2 === 0) { px(6, y, PAL.gray[1], 2); px(7, y, PAL.gray[1], 2); }
+                }
+                // Arms
+                px(3, 6, PAL.gray[1], 2); px(2, 7, PAL.gray[1], 2);
+                px(10, 6, PAL.gray[1], 2); px(11, 7, PAL.gray[1], 2);
+                // Legs
+                px(5, 10 + step, PAL.gray[1], 2); px(5, 11 + step, PAL.gray[1], 2);
+                px(8, 10 - step, PAL.gray[1], 2); px(8, 11 - step, PAL.gray[1], 2);
+                g.generateTexture('skeleton_' + f, 28, 26);
+            }
+
+            // Flying demon
+            for (let f = 0; f < 2; f++) {
+                g.clear();
+                const wing = f * 2;
+                // Wings
+                px(1, 4 - wing, PAL.purple[2], 2); px(2, 3 - wing, PAL.purple[2], 2);
+                px(3, 4 - wing, PAL.purple[1], 2);
+                px(12, 4 - wing, PAL.purple[2], 2); px(11, 3 - wing, PAL.purple[2], 2);
+                px(10, 4 - wing, PAL.purple[1], 2);
+                // Body
+                for (let i = 4; i <= 9; i++) px(i, 4, PAL.purple[1], 2);
+                for (let i = 3; i <= 10; i++) px(i, 5, PAL.purple[1], 2);
+                for (let i = 4; i <= 9; i++) px(i, 6, PAL.purple[2], 2);
+                // Eyes
+                px(5, 5, PAL.red[0], 2); px(8, 5, PAL.red[0], 2);
+                // Horns
+                px(4, 3, PAL.red[1], 2); px(9, 3, PAL.red[1], 2);
+                g.generateTexture('demon_' + f, 28, 16);
+            }
+
+            // Tank enemy
+            g.clear();
+            // Treads
+            for (let i = 1; i <= 16; i++) px(i, 11, PAL.gray[3], 2);
+            for (let i = 1; i <= 16; i++) px(i, 12, PAL.gray[2], 2);
+            // Body
+            for (let y = 6; y <= 10; y++) for (let i = 2; i <= 15; i++) px(i, y, PAL.green[3], 2);
+            for (let y = 7; y <= 9; y++) for (let i = 3; i <= 14; i++) px(i, y, PAL.green[2], 2);
+            // Turret
+            for (let i = 5; i <= 12; i++) px(i, 4, PAL.green[3], 2);
+            for (let i = 5; i <= 12; i++) px(i, 5, PAL.green[2], 2);
+            // Barrel
+            for (let i = 13; i <= 20; i++) px(i, 5, PAL.gray[3], 2);
+            g.generateTexture('tank', 42, 26);
+
+            // Boss
+            g.clear();
+            // Body
+            for (let y = 4; y <= 14; y++) for (let i = 4; i <= 18; i++) px(i, y, 0x4a0080, 2);
+            for (let y = 5; y <= 13; y++) for (let i = 5; i <= 17; i++) px(i, y, 0x6a00b0, 2);
+            // Crown
+            px(8, 2, PAL.gold[0], 2); px(11, 1, PAL.gold[0], 2); px(14, 2, PAL.gold[0], 2);
+            for (let i = 7; i <= 15; i++) px(i, 3, PAL.gold[1], 2);
+            // Eyes
+            px(7, 7, PAL.red[0], 2); px(8, 7, PAL.red[0], 2);
+            px(14, 7, PAL.red[0], 2); px(15, 7, PAL.red[0], 2);
+            // Core
+            px(10, 9, PAL.gold[0], 2); px(11, 9, PAL.gold[0], 2);
+            px(10, 10, PAL.gold[1], 2); px(11, 10, PAL.gold[1], 2);
+            px(12, 9, PAL.gold[0], 2); px(12, 10, PAL.gold[1], 2);
+            // Arms
+            px(2, 7, 0x3a0060, 2); px(3, 7, 0x3a0060, 2); px(3, 8, 0x3a0060, 2);
+            px(20, 7, 0x3a0060, 2); px(19, 7, 0x3a0060, 2); px(19, 8, 0x3a0060, 2);
+            // Legs
+            px(7, 15, 0x3a0060, 2); px(7, 16, 0x3a0060, 2);
+            px(15, 15, 0x3a0060, 2); px(15, 16, 0x3a0060, 2);
+            g.generateTexture('boss', 44, 36);
+
+            // ===== PROJECTILES =====
+            // Mage energy ball
+            g.clear();
+            px(1, 0, 0x00ffff, 2); px(0, 1, 0x00ffff, 2);
+            px(1, 1, 0x87ffff, 2); px(2, 1, 0x00ffff, 2);
+            px(1, 2, 0x00ffff, 2);
+            g.generateTexture('mage_bullet', 6, 6);
+
+            // Gunner bullet
+            g.clear();
+            px(0, 1, PAL.hair.pink[1], 2); px(1, 0, PAL.hair.pink[0], 2);
+            px(1, 1, PAL.white, 2); px(1, 2, PAL.hair.pink[0], 2);
+            px(2, 1, PAL.hair.pink[1], 2);
+            g.generateTexture('gunner_bullet', 6, 6);
+
+            // Arrow
+            g.clear();
+            px(0, 2, PAL.gray[1], 2); // arrowhead
+            px(1, 2, PAL.brown[0], 2); px(2, 2, PAL.brown[0], 2);
+            px(3, 2, PAL.brown[0], 2); px(4, 2, PAL.brown[1], 2);
+            px(5, 1, PAL.green[0], 2); px(5, 2, PAL.green[0], 2); px(5, 3, PAL.green[0], 2);
+            g.generateTexture('arrow', 12, 8);
+
+            // Sword slash
+            g.clear();
+            for (let i = 0; i < 6; i++) {
+                px(i, 2, 0x00ffff, 2);
+                if (i > 0 && i < 5) px(i, 1, 0x87ffff, 2);
+                if (i > 0 && i < 5) px(i, 3, 0x87ffff, 2);
+            }
+            px(5, 0, PAL.red[0], 2); px(6, 1, PAL.red[0], 2);
+            px(5, 4, PAL.red[0], 2); px(6, 3, PAL.red[0], 2);
+            g.generateTexture('slash', 14, 10);
+
+            // Enemy bullet
+            g.clear();
+            px(1, 0, PAL.red[0], 2); px(0, 1, PAL.red[0], 2);
+            px(1, 1, PAL.red[1], 2); px(2, 1, PAL.red[0], 2); px(1, 2, PAL.red[0], 2);
+            g.generateTexture('enemy_bullet', 6, 6);
+
+            // ===== ITEMS =====
+            // Coin
+            const coinWidths = [5, 4, 2, 4];
+            for (let f = 0; f < 4; f++) {
+                g.clear();
+                const w = coinWidths[f];
+                const offset = Math.floor((5 - w) / 2);
+                for (let y = 1; y < 6; y++) {
+                    for (let x = 0; x < w; x++) {
+                        if (y === 1 || y === 5) {
+                            if (x > 0 && x < w - 1) px(x + offset, y, PAL.gold[0], 2);
+                        } else {
+                            px(x + offset, y, PAL.gold[0], 2);
+                        }
+                    }
+                }
+                if (w > 2) px(2 + offset, 3, PAL.gold[2], 2);
+                g.generateTexture('coin_' + f, 12, 14);
+            }
+
+            // Heart
+            g.clear();
+            px(1, 1, PAL.red[0], 2); px(2, 1, PAL.red[0], 2);
+            px(4, 1, PAL.red[0], 2); px(5, 1, PAL.red[0], 2);
+            for (let i = 0; i <= 6; i++) px(i, 2, PAL.red[0], 2);
+            for (let i = 0; i <= 6; i++) px(i, 3, PAL.red[1], 2);
+            for (let i = 1; i <= 5; i++) px(i, 4, PAL.red[1], 2);
+            for (let i = 2; i <= 4; i++) px(i, 5, PAL.red[1], 2);
+            px(3, 6, PAL.red[1], 2);
+            g.generateTexture('heart', 14, 14);
+
+            // Health pack
+            g.clear();
+            for (let y = 0; y < 6; y++) for (let x = 0; x < 6; x++) px(x, y, PAL.white, 2);
+            px(2, 1, PAL.red[0], 2); px(3, 1, PAL.red[0], 2);
+            for (let x = 1; x <= 4; x++) { px(x, 2, PAL.red[0], 2); px(x, 3, PAL.red[0], 2); }
+            px(2, 4, PAL.red[0], 2); px(3, 4, PAL.red[0], 2);
+            g.generateTexture('health', 12, 12);
+
+            // Star powerup
+            g.clear();
+            px(3, 0, PAL.gold[0], 2);
+            px(2, 1, PAL.gold[0], 2); px(3, 1, PAL.gold[1], 2); px(4, 1, PAL.gold[0], 2);
+            for (let i = 0; i <= 6; i++) px(i, 2, PAL.gold[0], 2);
+            for (let i = 1; i <= 5; i++) px(i, 3, PAL.gold[1], 2);
+            px(1, 4, PAL.gold[0], 2); px(5, 4, PAL.gold[0], 2);
+            px(0, 5, PAL.gold[0], 2); px(6, 5, PAL.gold[0], 2);
+            g.generateTexture('star', 14, 12);
+
+            // ===== ENVIRONMENT =====
+            // Ground tile (forest)
+            g.clear();
+            for (let x = 0; x < 8; x++) px(x, 0, PAL.green[0], 2);
+            for (let x = 0; x < 8; x++) px(x, 1, PAL.green[1], 2);
+            for (let y = 2; y < 8; y++) for (let x = 0; x < 8; x++) px(x, y, PAL.brown[1], 2);
+            px(2, 3, PAL.brown[2], 2); px(5, 4, PAL.brown[2], 2);
+            px(1, 5, PAL.brown[0], 2); px(6, 6, PAL.brown[0], 2);
+            g.generateTexture('ground_forest', 16, 16);
+
+            // Ground tile (volcano)
+            g.clear();
+            for (let x = 0; x < 8; x++) px(x, 0, PAL.red[1], 2);
+            for (let x = 0; x < 8; x++) px(x, 1, PAL.red[2], 2);
+            for (let y = 2; y < 8; y++) for (let x = 0; x < 8; x++) px(x, y, PAL.gray[3], 2);
+            px(2, 4, PAL.red[2], 2); px(5, 5, PAL.red[2], 2);
+            g.generateTexture('ground_volcano', 16, 16);
+
+            // Ground tile (crystal)
+            g.clear();
+            for (let x = 0; x < 8; x++) px(x, 0, PAL.cyan[0], 2);
+            for (let x = 0; x < 8; x++) px(x, 1, PAL.cyan[1], 2);
+            for (let y = 2; y < 8; y++) for (let x = 0; x < 8; x++) px(x, y, PAL.purple[2], 2);
+            px(3, 4, PAL.cyan[1], 2); px(6, 5, PAL.cyan[1], 2);
+            g.generateTexture('ground_crystal', 16, 16);
+
+            // Ground tile (castle)
+            g.clear();
+            for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) px(x, y, PAL.gray[2], 2);
+            for (let x = 0; x < 8; x++) px(x, 0, PAL.gray[1], 2);
+            px(0, 0, PAL.gray[3], 2); px(7, 0, PAL.gray[3], 2);
+            px(3, 3, PAL.gray[3], 2); px(4, 3, PAL.gray[3], 2);
+            g.generateTexture('ground_castle', 16, 16);
+
+            // Ground tile (sky)
+            g.clear();
+            for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) px(x, y, PAL.gray[1], 2);
+            for (let x = 0; x < 8; x++) px(x, 0, PAL.gray[0], 2);
+            px(2, 2, PAL.cyan[0], 2); px(5, 4, PAL.cyan[0], 2);
+            g.generateTexture('ground_sky', 16, 16);
+
+            // Platform
+            g.clear();
+            for (let x = 0; x < 16; x++) px(x, 0, PAL.brown[0], 2);
+            for (let x = 0; x < 16; x++) px(x, 1, PAL.brown[1], 2);
+            for (let x = 0; x < 16; x++) px(x, 2, PAL.brown[2], 2);
+            g.generateTexture('platform', 32, 6);
+
+            // Tree
+            g.clear();
+            for (let y = 12; y < 20; y++) { px(7, y, PAL.brown[2], 2); px(8, y, PAL.brown[1], 2); }
+            for (let y = 2; y < 12; y++) for (let x = 2; x < 14; x++) {
+                if (y < 4 && (x < 4 || x > 11)) continue;
+                if (y < 3 && (x < 5 || x > 10)) continue;
+                px(x, y, PAL.green[y % 2 === 0 ? 1 : 2], 2);
+            }
+            px(6, 5, PAL.green[0], 2); px(9, 6, PAL.green[0], 2);
+            g.generateTexture('tree', 32, 40);
+
+            // Dead tree (volcano)
+            g.clear();
+            for (let y = 8; y < 18; y++) { px(5, y, PAL.gray[3], 2); px(6, y, PAL.gray[2], 2); }
+            px(3, 6, PAL.gray[3], 2); px(4, 7, PAL.gray[3], 2);
+            px(8, 5, PAL.gray[3], 2); px(7, 6, PAL.gray[3], 2);
+            px(2, 4, PAL.gray[3], 2); px(9, 3, PAL.gray[3], 2);
+            g.generateTexture('dead_tree', 24, 36);
+
+            // Crystal
+            g.clear();
+            px(4, 0, PAL.cyan[0], 2); px(5, 0, PAL.cyan[0], 2);
+            px(3, 1, PAL.cyan[0], 2); px(4, 1, PAL.cyan[1], 2); px(5, 1, PAL.cyan[1], 2); px(6, 1, PAL.cyan[0], 2);
+            px(2, 2, PAL.cyan[0], 2); px(3, 2, PAL.cyan[1], 2); px(4, 2, PAL.white, 2);
+            px(5, 2, PAL.cyan[1], 2); px(6, 2, PAL.cyan[1], 2); px(7, 2, PAL.cyan[0], 2);
+            for (let y = 3; y < 8; y++) {
+                px(2, y, PAL.cyan[1], 2); px(3, y, PAL.cyan[1], 2);
+                px(4, y, PAL.cyan[0], 2); px(5, y, PAL.cyan[0], 2);
+                px(6, y, PAL.cyan[1], 2); px(7, y, PAL.cyan[1], 2);
+            }
+            g.generateTexture('crystal', 20, 16);
+
+            // Castle pillar
+            g.clear();
+            for (let y = 0; y < 24; y++) {
+                px(2, y, PAL.gray[2], 2); px(3, y, PAL.gray[1], 2);
+                px(4, y, PAL.gray[1], 2); px(5, y, PAL.gray[2], 2);
+            }
+            for (let x = 0; x < 8; x++) px(x, 0, PAL.gray[1], 2);
+            for (let x = 0; x < 8; x++) px(x, 1, PAL.gray[2], 2);
+            g.generateTexture('pillar', 16, 48);
+
+            // Cloud
+            g.clear();
+            for (let x = 2; x < 14; x++) px(x, 2, PAL.white, 2);
+            for (let x = 1; x < 15; x++) px(x, 3, PAL.white, 2);
+            for (let x = 0; x < 16; x++) px(x, 4, PAL.white, 2);
+            for (let x = 1; x < 15; x++) px(x, 5, PAL.white, 2);
+            g.generateTexture('cloud', 32, 14);
+
+            // Particles
+            g.clear();
+            px(0, 0, PAL.green[0], 1); px(1, 0, PAL.green[1], 1); px(1, 1, PAL.green[0], 1);
+            g.generateTexture('leaf', 2, 2);
+
+            g.clear();
+            g.fillStyle(0xff6600, 0.8);
+            g.fillRect(0, 0, 2, 2);
+            g.generateTexture('ember', 2, 2);
+
+            g.clear();
+            px(0, 0, PAL.white, 1); px(1, 0, PAL.white, 1);
+            px(0, 1, PAL.white, 1); px(1, 1, PAL.white, 1);
+            g.generateTexture('sparkle', 2, 2);
+
+            // Button
+            g.clear();
+            for (let y = 0; y < 8; y++) for (let x = 0; x < 30; x++) px(x, y, PAL.purple[1], 2);
+            for (let x = 0; x < 30; x++) { px(x, 0, PAL.purple[0], 2); px(x, 7, PAL.purple[2], 2); }
+            g.generateTexture('button', 60, 16);
+
+            // Exit button (red)
+            g.clear();
+            for (let y = 0; y < 6; y++) for (let x = 0; x < 20; x++) px(x, y, PAL.red[1], 2);
+            for (let x = 0; x < 20; x++) { px(x, 0, PAL.red[0], 2); px(x, 5, PAL.red[2], 2); }
+            g.generateTexture('exit_btn', 40, 12);
+
+            g.destroy();
+        }
+    }
+
+    // ===== MENU SCENE =====
+    class MenuScene extends Phaser.Scene {
+        constructor() { super('Menu'); }
+
+        create() {
+            this.cameras.main.setBackgroundColor(0x1a1a2e);
+
+            // Animated background
+            for (let i = 0; i < 20; i++) {
+                const star = this.add.rectangle(
+                    Phaser.Math.Between(0, GAME_W),
+                    Phaser.Math.Between(0, GAME_H),
+                    2, 2, 0xffffff, 0.5
+                );
+                this.tweens.add({
+                    targets: star,
+                    alpha: { from: 0.2, to: 0.8 },
+                    duration: Phaser.Math.Between(500, 1500),
+                    yoyo: true,
+                    repeat: -1
+                });
+            }
+
+            // Title
+            const title = this.add.text(GAME_W / 2, 40, 'PIXEL HEROES', {
+                fontSize: '24px',
+                fontFamily: 'monospace',
+                color: '#ffd700',
+                stroke: '#000',
+                strokeThickness: 2
+            }).setOrigin(0.5);
+
+            this.add.text(GAME_W / 2, 60, 'ADVENTURE', {
+                fontSize: '16px',
+                fontFamily: 'monospace',
+                color: '#87ceeb'
+            }).setOrigin(0.5);
+
+            // Character previews
+            const chars = ['mage', 'gunner', 'archer', 'warrior'];
+            chars.forEach((char, i) => {
+                const x = 80 + i * 80;
+                const sprite = this.add.sprite(x, 110, char + '_idle_0').setScale(0.8);
+                this.tweens.add({
+                    targets: sprite,
+                    y: 105,
+                    duration: 600 + i * 100,
+                    yoyo: true,
+                    repeat: -1,
+                    ease: 'Sine.easeInOut'
+                });
+            });
+
+            // Play button
+            const playBtn = this.add.sprite(GAME_W / 2, 160, 'button').setInteractive({ useHandCursor: true });
+            this.add.text(GAME_W / 2, 160, 'PLAY', {
+                fontSize: '10px',
+                fontFamily: 'monospace',
+                color: '#fff'
+            }).setOrigin(0.5);
+
+            playBtn.on('pointerdown', () => this.scene.start('CharSelect'));
+            playBtn.on('pointerover', () => playBtn.setTint(0xcccccc));
+            playBtn.on('pointerout', () => playBtn.clearTint());
+
+            // Exit button
+            const exitBtn = this.add.sprite(GAME_W / 2, 190, 'exit_btn').setInteractive({ useHandCursor: true });
+            this.add.text(GAME_W / 2, 190, 'EXIT', {
+                fontSize: '8px',
+                fontFamily: 'monospace',
+                color: '#fff'
+            }).setOrigin(0.5);
+
+            exitBtn.on('pointerdown', () => {
+                if (confirm('Exit game?')) {
+                    window.close();
+                    // Fallback for browsers that don't allow window.close()
+                    document.body.innerHTML = '<div style="color:#fff;font-family:monospace;text-align:center;margin-top:100px;">Thanks for playing!<br>You can close this tab.</div>';
+                }
+            });
+
+            // Stats
+            this.add.text(10, GAME_H - 20, `Coins: ${gameData.coins}`, {
+                fontSize: '8px',
+                fontFamily: 'monospace',
+                color: '#ffd700'
+            });
+
+            this.add.text(GAME_W - 10, GAME_H - 20, `High: ${gameData.highScore}`, {
+                fontSize: '8px',
+                fontFamily: 'monospace',
+                color: '#87ceeb'
+            }).setOrigin(1, 0);
+        }
+    }
+
+    // ===== CHARACTER SELECT SCENE =====
+    class CharSelectScene extends Phaser.Scene {
+        constructor() { super('CharSelect'); }
+
+        create() {
+            this.cameras.main.setBackgroundColor(0x1a1a2e);
+
+            this.add.text(GAME_W / 2, 20, 'SELECT YOUR HERO', {
+                fontSize: '14px',
+                fontFamily: 'monospace',
+                color: '#ffd700'
+            }).setOrigin(0.5);
+
+            const chars = ['mage', 'gunner', 'archer', 'warrior'];
+            this.charSprites = [];
+            this.selectedIndex = chars.indexOf(gameData.selectedChar);
+            if (this.selectedIndex < 0) this.selectedIndex = 0;
+
+            chars.forEach((char, i) => {
+                const x = 50 + i * 80;
+                const y = 90;
+
+                // Character box
+                const box = this.add.rectangle(x, y, 60, 80, 0x2a2a4e)
+                    .setStrokeStyle(2, i === this.selectedIndex ? 0xffd700 : 0x444477)
+                    .setInteractive({ useHandCursor: true });
+
+                // Character sprite
+                const sprite = this.add.sprite(x, y - 10, char + '_idle_0').setScale(0.7);
+                this.charSprites.push({ sprite, box, char });
+
+                // Idle animation
+                let frame = 0;
+                this.time.addEvent({
+                    delay: 300,
+                    loop: true,
+                    callback: () => {
+                        frame = (frame + 1) % 2;
+                        sprite.setTexture(char + '_idle_' + frame);
+                    }
+                });
+
+                // Character name
+                const charData = CHARACTERS[char];
+                this.add.text(x, y + 30, charData.name.split(' ')[0], {
+                    fontSize: '6px',
+                    fontFamily: 'monospace',
+                    color: '#fff'
+                }).setOrigin(0.5);
+
+                this.add.text(x, y + 38, charData.desc, {
+                    fontSize: '5px',
+                    fontFamily: 'monospace',
+                    color: '#888'
+                }).setOrigin(0.5);
+
+                box.on('pointerdown', () => {
+                    this.selectedIndex = i;
+                    gameData.selectedChar = char;
+                    save();
+                    this.updateSelection();
+                });
+            });
+
+            // Character info panel
+            this.infoText = this.add.text(GAME_W / 2, 160, '', {
+                fontSize: '7px',
+                fontFamily: 'monospace',
+                color: '#87ceeb',
+                align: 'center'
+            }).setOrigin(0.5);
+
+            this.updateSelection();
+
+            // Start button
+            const startBtn = this.add.sprite(GAME_W / 2, 200, 'button').setInteractive({ useHandCursor: true });
+            this.add.text(GAME_W / 2, 200, 'START', {
+                fontSize: '10px',
+                fontFamily: 'monospace',
+                color: '#fff'
+            }).setOrigin(0.5);
+
+            startBtn.on('pointerdown', () => this.scene.start('StageSelect'));
+
+            // Back button
+            const backBtn = this.add.sprite(40, 220, 'exit_btn').setScale(0.8).setInteractive({ useHandCursor: true });
+            this.add.text(40, 220, 'BACK', {
+                fontSize: '6px',
+                fontFamily: 'monospace',
+                color: '#fff'
+            }).setOrigin(0.5);
+
+            backBtn.on('pointerdown', () => this.scene.start('Menu'));
+        }
+
+        updateSelection() {
+            this.charSprites.forEach((item, i) => {
+                item.box.setStrokeStyle(2, i === this.selectedIndex ? 0xffd700 : 0x444477);
+                item.sprite.setScale(i === this.selectedIndex ? 0.85 : 0.7);
+            });
+
+            const char = this.charSprites[this.selectedIndex].char;
+            const data = CHARACTERS[char];
+            this.infoText.setText(
+                `HP: ${data.stats.hp}  SPD: ${data.stats.speed}  DMG: ${data.stats.damage}\n` +
+                `Primary: ${data.abilities.primary}\n` +
+                `Special: ${data.abilities.special} | Ultimate: ${data.abilities.ultimate}`
+            );
+        }
+    }
+
+    // ===== STAGE SELECT SCENE =====
+    class StageSelectScene extends Phaser.Scene {
+        constructor() { super('StageSelect'); }
+
+        create() {
+            this.cameras.main.setBackgroundColor(0x1a1a2e);
+
+            this.add.text(GAME_W / 2, 20, 'SELECT STAGE', {
+                fontSize: '14px',
+                fontFamily: 'monospace',
+                color: '#ffd700'
+            }).setOrigin(0.5);
+
+            STAGES.forEach((stage, i) => {
+                const x = 70 + (i % 3) * 100;
+                const y = 70 + Math.floor(i / 3) * 70;
+                const unlocked = gameData.unlockedStages[i];
+
+                const box = this.add.rectangle(x, y, 80, 50, unlocked ? stage.ground : 0x333333)
+                    .setStrokeStyle(2, unlocked ? 0xffd700 : 0x555555);
+
+                if (unlocked) {
+                    box.setInteractive({ useHandCursor: true });
+                    box.on('pointerdown', () => {
+                        gameData.stage = i + 1;
+                        save();
+                        this.scene.start('Game');
+                    });
+                    box.on('pointerover', () => box.setStrokeStyle(3, 0xffffff));
+                    box.on('pointerout', () => box.setStrokeStyle(2, 0xffd700));
+                }
+
+                this.add.text(x, y - 8, `${i + 1}`, {
+                    fontSize: '12px',
+                    fontFamily: 'monospace',
+                    color: unlocked ? '#fff' : '#666'
+                }).setOrigin(0.5);
+
+                this.add.text(x, y + 10, stage.name.split(' ')[0], {
+                    fontSize: '6px',
+                    fontFamily: 'monospace',
+                    color: unlocked ? '#fff' : '#444'
+                }).setOrigin(0.5);
+
+                if (!unlocked) {
+                    this.add.text(x, y, '🔒', {
+                        fontSize: '16px'
+                    }).setOrigin(0.5);
+                }
+            });
+
+            // Back button
+            const backBtn = this.add.sprite(GAME_W / 2, 210, 'exit_btn').setInteractive({ useHandCursor: true });
+            this.add.text(GAME_W / 2, 210, 'BACK', {
+                fontSize: '8px',
+                fontFamily: 'monospace',
+                color: '#fff'
+            }).setOrigin(0.5);
+
+            backBtn.on('pointerdown', () => this.scene.start('CharSelect'));
+        }
+    }
+
+    // ===== MAIN GAME SCENE =====
+    class GameScene extends Phaser.Scene {
+        constructor() { super('Game'); }
+
+        create() {
+            const stageIndex = gameData.stage - 1;
+            const stage = STAGES[stageIndex];
+            const charKey = gameData.selectedChar;
+            const charData = CHARACTERS[charKey];
+
+            this.stageLen = stage.length;
+            this.charKey = charKey;
+            this.charData = charData;
+
+            // Background
+            this.cameras.main.setBackgroundColor(stage.sky);
+
+            // Create world
+            this.physics.world.setBounds(0, 0, this.stageLen, GAME_H);
+
+            // Ground
+            const groundTex = 'ground_' + stage.theme;
+            this.platforms = this.physics.add.staticGroup();
+            for (let x = 0; x < this.stageLen; x += 16) {
+                this.platforms.create(x + 8, GAME_H - 8, groundTex);
+            }
+
+            // Platforms (more for longer stages)
+            const numPlatforms = Math.floor(this.stageLen / 100);
+            for (let i = 0; i < numPlatforms; i++) {
+                const px = 100 + i * 100 + Phaser.Math.Between(-30, 30);
+                const py = Phaser.Math.Between(100, GAME_H - 60);
+                this.platforms.create(px, py, 'platform');
+            }
+
+            // Background decorations
+            this.createDecorations(stage.theme);
+
+            // Clouds (parallax)
+            this.clouds = [];
+            for (let i = 0; i < 8; i++) {
+                const cloud = this.add.sprite(
+                    Phaser.Math.Between(0, this.stageLen),
+                    Phaser.Math.Between(20, 80),
+                    'cloud'
+                ).setScrollFactor(0.3).setAlpha(0.7);
+                this.clouds.push(cloud);
+            }
+
+            // Player
+            this.player = this.physics.add.sprite(50, GAME_H - 60, charKey + '_idle_0');
+            this.player.setCollideWorldBounds(true);
+            this.player.body.setSize(20, 30);
+            this.player.body.setOffset(14, 10);
+
+            // Player state
+            this.hp = charData.stats.hp;
+            this.maxHp = charData.stats.hp;
+            this.facing = 1;
+            this.canShoot = true;
+            this.shootCooldown = charData.stats.attackSpeed;
+            this.specialCharge = 0;
+            this.maxSpecial = 100;
+            this.isInvincible = false;
+            this.animFrame = 0;
+            this.animTimer = 0;
+            this.coinsCollected = 0;
+            this.score = 0;
+
+            // Groups
+            this.bullets = this.physics.add.group();
+            this.enemyBullets = this.physics.add.group();
+            this.enemies = this.physics.add.group();
+            this.coins = this.physics.add.group();
+            this.items = this.physics.add.group();
+
+            // Spawn enemies
+            this.spawnEnemies(stage.theme, stageIndex);
+
+            // Spawn coins
+            const numCoins = 15 + stageIndex * 5;
+            for (let i = 0; i < numCoins; i++) {
+                const coin = this.coins.create(
+                    Phaser.Math.Between(100, this.stageLen - 100),
+                    Phaser.Math.Between(50, GAME_H - 50),
+                    'coin_0'
+                );
+                coin.animFrame = 0;
+            }
+
+            // Spawn items
+            for (let i = 0; i < 3; i++) {
+                const x = 200 + i * (this.stageLen / 4);
+                if (Math.random() > 0.5) {
+                    this.items.create(x, GAME_H - 100, 'health');
+                } else {
+                    this.items.create(x, GAME_H - 100, 'star');
+                }
+            }
+
+            // Collisions
+            this.physics.add.collider(this.player, this.platforms);
+            this.physics.add.collider(this.enemies, this.platforms);
+            this.physics.add.collider(this.coins, this.platforms);
+            this.physics.add.collider(this.items, this.platforms);
+
+            this.physics.add.overlap(this.bullets, this.enemies, this.hitEnemy, null, this);
+            this.physics.add.overlap(this.player, this.enemies, this.touchEnemy, null, this);
+            this.physics.add.overlap(this.player, this.enemyBullets, this.hitByBullet, null, this);
+            this.physics.add.overlap(this.player, this.coins, this.collectCoin, null, this);
+            this.physics.add.overlap(this.player, this.items, this.collectItem, null, this);
+
+            // Camera
+            this.cameras.main.startFollow(this.player, true, 0.1, 0.1);
+            this.cameras.main.setBounds(0, 0, this.stageLen, GAME_H);
+
+            // UI
+            this.createUI();
+
+            // Input
+            this.cursors = this.input.keyboard.createCursorKeys();
+            this.keys = {
+                W: this.input.keyboard.addKey('W'),
+                A: this.input.keyboard.addKey('A'),
+                S: this.input.keyboard.addKey('S'),
+                D: this.input.keyboard.addKey('D'),
+                X: this.input.keyboard.addKey('X'),
+                Z: this.input.keyboard.addKey('Z'),
+                ESC: this.input.keyboard.addKey('ESC')
+            };
+
+            // Touch controls
+            this.setupTouchControls();
+
+            // Pause on ESC
+            this.keys.ESC.on('down', () => this.pauseGame());
+        }
+
+        createDecorations(theme) {
+            const decorations = [];
+
+            if (theme === 'forest') {
+                for (let i = 0; i < this.stageLen / 150; i++) {
+                    const tree = this.add.sprite(
+                        100 + i * 150 + Phaser.Math.Between(-30, 30),
+                        GAME_H - 36,
+                        'tree'
+                    ).setScrollFactor(0.8).setDepth(-1);
+                }
+            } else if (theme === 'volcano') {
+                for (let i = 0; i < this.stageLen / 200; i++) {
+                    this.add.sprite(
+                        100 + i * 200,
+                        GAME_H - 34,
+                        'dead_tree'
+                    ).setScrollFactor(0.8).setDepth(-1);
+                }
+                // Ember particles
+                this.time.addEvent({
+                    delay: 200,
+                    loop: true,
+                    callback: () => {
+                        const ember = this.add.sprite(
+                            this.cameras.main.scrollX + Phaser.Math.Between(0, GAME_W),
+                            GAME_H,
+                            'ember'
+                        );
+                        this.tweens.add({
+                            targets: ember,
+                            y: -10,
+                            x: ember.x + Phaser.Math.Between(-20, 20),
+                            alpha: 0,
+                            duration: 2000,
+                            onComplete: () => ember.destroy()
+                        });
+                    }
+                });
+            } else if (theme === 'crystal') {
+                for (let i = 0; i < this.stageLen / 120; i++) {
+                    this.add.sprite(
+                        80 + i * 120,
+                        GAME_H - 24,
+                        'crystal'
+                    ).setScrollFactor(0.9).setDepth(-1);
+                }
+            } else if (theme === 'castle') {
+                for (let i = 0; i < this.stageLen / 180; i++) {
+                    this.add.sprite(
+                        90 + i * 180,
+                        GAME_H - 40,
+                        'pillar'
+                    ).setScrollFactor(0.7).setDepth(-1);
+                }
+            }
+        }
+
+        spawnEnemies(theme, stageIndex) {
+            const numEnemies = 8 + stageIndex * 4;
+
+            for (let i = 0; i < numEnemies; i++) {
+                const x = 200 + i * (this.stageLen - 300) / numEnemies;
+                const enemyType = this.getEnemyType(theme, stageIndex);
+
+                let enemy;
+                if (enemyType === 'slime') {
+                    enemy = this.enemies.create(x, GAME_H - 40, 'slime_0');
+                    enemy.hp = 2;
+                    enemy.type = 'slime';
+                    enemy.body.setSize(20, 16);
+                } else if (enemyType === 'skeleton') {
+                    enemy = this.enemies.create(x, GAME_H - 40, 'skeleton_0');
+                    enemy.hp = 3;
+                    enemy.type = 'skeleton';
+                    enemy.body.setSize(20, 22);
+                } else if (enemyType === 'demon') {
+                    enemy = this.enemies.create(x, Phaser.Math.Between(50, 100), 'demon_0');
+                    enemy.hp = 2;
+                    enemy.type = 'demon';
+                    enemy.body.setAllowGravity(false);
+                    enemy.body.setSize(24, 14);
+                } else if (enemyType === 'tank') {
+                    enemy = this.enemies.create(x, GAME_H - 40, 'tank');
+                    enemy.hp = 6;
+                    enemy.type = 'tank';
+                    enemy.body.setSize(36, 22);
+                }
+
+                enemy.direction = Phaser.Math.Between(0, 1) ? 1 : -1;
+                enemy.animFrame = 0;
+                enemy.shootTimer = 0;
+            }
+
+            // Boss on later stages
+            if (stageIndex >= 3) {
+                const boss = this.enemies.create(this.stageLen - 150, GAME_H - 50, 'boss');
+                boss.hp = 20 + stageIndex * 5;
+                boss.type = 'boss';
+                boss.body.setSize(40, 32);
+                boss.direction = -1;
+                boss.animFrame = 0;
+                boss.shootTimer = 0;
+                boss.isBoss = true;
+            }
+        }
+
+        getEnemyType(theme, stageIndex) {
+            const rand = Math.random();
+            if (stageIndex >= 2 && rand < 0.15) return 'tank';
+            if (rand < 0.3) return 'demon';
+            if (theme === 'castle' || theme === 'crystal') return 'skeleton';
+            return 'slime';
+        }
+
+        createUI() {
+            const stage = STAGES[gameData.stage - 1];
+
+            // Hearts
+            this.hearts = [];
+            for (let i = 0; i < this.maxHp; i++) {
+                this.hearts.push(this.add.sprite(16 + i * 16, 16, 'heart').setScrollFactor(0));
+            }
+
+            // Coins
+            this.coinText = this.add.text(16, 32, `Coins: ${this.coinsCollected}`, {
+                fontSize: '8px',
+                fontFamily: 'monospace',
+                color: '#ffd700'
+            }).setScrollFactor(0);
+
+            // Stage name
+            this.add.text(GAME_W - 10, 10, `${gameData.stage}-${stage.name}`, {
+                fontSize: '8px',
+                fontFamily: 'monospace',
+                color: '#fff'
+            }).setOrigin(1, 0).setScrollFactor(0);
+
+            // Special bar
+            this.specialBar = this.add.rectangle(16, 48, 50, 6, 0x333333).setOrigin(0).setScrollFactor(0);
+            this.specialFill = this.add.rectangle(16, 48, 0, 6, 0x00ffff).setOrigin(0).setScrollFactor(0);
+
+            this.add.text(16, 56, 'SPECIAL [Z]', {
+                fontSize: '5px',
+                fontFamily: 'monospace',
+                color: '#666'
+            }).setScrollFactor(0);
+
+            // Exit button
+            const exitBtn = this.add.sprite(GAME_W - 25, GAME_H - 15, 'exit_btn')
+                .setScale(0.7)
+                .setScrollFactor(0)
+                .setInteractive({ useHandCursor: true })
+                .setAlpha(0.7);
+
+            this.add.text(GAME_W - 25, GAME_H - 15, 'EXIT', {
+                fontSize: '5px',
+                fontFamily: 'monospace',
+                color: '#fff'
+            }).setOrigin(0.5).setScrollFactor(0);
+
+            exitBtn.on('pointerdown', () => this.pauseGame());
+        }
+
+        pauseGame() {
+            this.scene.pause();
+
+            const overlay = this.add.rectangle(GAME_W / 2, GAME_H / 2, GAME_W, GAME_H, 0x000000, 0.7)
+                .setScrollFactor(0);
+
+            this.add.text(GAME_W / 2, GAME_H / 2 - 30, 'PAUSED', {
+                fontSize: '16px',
+                fontFamily: 'monospace',
+                color: '#fff'
+            }).setOrigin(0.5).setScrollFactor(0);
+
+            const resumeBtn = this.add.sprite(GAME_W / 2, GAME_H / 2 + 10, 'button')
+                .setScrollFactor(0)
+                .setInteractive({ useHandCursor: true });
+            this.add.text(GAME_W / 2, GAME_H / 2 + 10, 'RESUME', {
+                fontSize: '8px',
+                fontFamily: 'monospace',
+                color: '#fff'
+            }).setOrigin(0.5).setScrollFactor(0);
+
+            const menuBtn = this.add.sprite(GAME_W / 2, GAME_H / 2 + 35, 'exit_btn')
+                .setScrollFactor(0)
+                .setInteractive({ useHandCursor: true });
+            this.add.text(GAME_W / 2, GAME_H / 2 + 35, 'MENU', {
+                fontSize: '8px',
+                fontFamily: 'monospace',
+                color: '#fff'
+            }).setOrigin(0.5).setScrollFactor(0);
+
+            resumeBtn.on('pointerdown', () => {
+                this.scene.resume();
+                overlay.destroy();
+            });
+
+            menuBtn.on('pointerdown', () => {
+                this.scene.stop();
+                this.scene.start('Menu');
+            });
+        }
+
+        setupTouchControls() {
+            const btns = ['left', 'right', 'jump', 'shoot', 'special'];
+            btns.forEach(btn => {
+                const el = document.getElementById('btn-' + btn);
+                if (el) {
+                    el.addEventListener('touchstart', (e) => {
+                        e.preventDefault();
+                        touch[btn] = true;
+                        el.classList.add('pressed');
+                    });
+                    el.addEventListener('touchend', (e) => {
+                        e.preventDefault();
+                        touch[btn] = false;
+                        el.classList.remove('pressed');
+                    });
+                }
+            });
+        }
+
+        update(time, delta) {
+            if (!this.player || !this.player.body) return;
+
+            // Movement
+            const speed = this.charData.stats.speed;
+            let moving = false;
+
+            if (this.cursors.left.isDown || this.keys.A.isDown || touch.left) {
+                this.player.setVelocityX(-speed);
+                this.facing = -1;
+                this.player.setFlipX(true);
+                moving = true;
+            } else if (this.cursors.right.isDown || this.keys.D.isDown || touch.right) {
+                this.player.setVelocityX(speed);
+                this.facing = 1;
+                this.player.setFlipX(false);
+                moving = true;
+            } else {
+                this.player.setVelocityX(0);
+            }
+
+            // Jump
+            if ((this.cursors.up.isDown || this.keys.W.isDown || this.cursors.space.isDown || touch.jump)
+                && this.player.body.blocked.down) {
+                this.player.setVelocityY(-200);
+            }
+
+            // Shoot
+            if ((this.keys.X.isDown || touch.shoot) && this.canShoot) {
+                this.shoot();
+            }
+
+            // Special
+            if ((this.keys.Z.isDown || touch.special) && this.specialCharge >= this.maxSpecial) {
+                this.useSpecial();
+            }
+
+            // Animation
+            this.animTimer += delta;
+            if (this.animTimer > 150) {
+                this.animTimer = 0;
+                this.animFrame = (this.animFrame + 1) % 4;
+            }
+
+            if (!this.player.body.blocked.down) {
+                this.player.setTexture(this.charKey + '_idle_0');
+            } else if (moving) {
+                this.player.setTexture(this.charKey + '_walk_' + this.animFrame);
+            } else {
+                this.player.setTexture(this.charKey + '_idle_' + (this.animFrame % 2));
+            }
+
+            // Update enemies
+            this.updateEnemies(time, delta);
+
+            // Animate coins
+            this.coins.children.each(coin => {
+                coin.animFrame = (coin.animFrame + delta / 150) % 4;
+                coin.setTexture('coin_' + Math.floor(coin.animFrame));
+            });
+
+            // Special charge
+            if (this.specialCharge < this.maxSpecial) {
+                this.specialCharge = Math.min(this.maxSpecial, this.specialCharge + delta * 0.02);
+                this.specialFill.width = (this.specialCharge / this.maxSpecial) * 50;
+            }
+
+            // Win condition
+            if (this.player.x > this.stageLen - 50) {
+                this.win();
+            }
+
+            // Death
+            if (this.player.y > GAME_H) {
+                this.die();
+            }
+        }
+
+        shoot() {
+            this.canShoot = false;
+
+            let bulletTex = this.charKey + '_bullet';
+            if (this.charKey === 'archer') bulletTex = 'arrow';
+            if (this.charKey === 'warrior') bulletTex = 'slash';
+
+            // Check if texture exists, fallback to mage_bullet
+            if (!this.textures.exists(bulletTex)) {
+                bulletTex = 'mage_bullet';
+            }
+
+            const bullet = this.bullets.create(
+                this.player.x + this.facing * 20,
+                this.player.y,
+                bulletTex
+            );
+
+            const bulletSpeed = this.charKey === 'warrior' ? 150 : 250;
+            bullet.setVelocityX(this.facing * bulletSpeed);
+            bullet.damage = this.charData.stats.damage;
+            bullet.body.setAllowGravity(false);
+
+            if (this.facing < 0) bullet.setFlipX(true);
+
+            // Destroy bullet after distance
+            this.time.delayedCall(1000, () => {
+                if (bullet && bullet.active) bullet.destroy();
+            });
+
+            this.time.delayedCall(this.shootCooldown, () => {
+                this.canShoot = true;
+            });
+        }
+
+        useSpecial() {
+            this.specialCharge = 0;
+            this.specialFill.width = 0;
+
+            // Different specials per character
+            if (this.charKey === 'mage') {
+                // Magic Shield - invincibility
+                this.isInvincible = true;
+                this.player.setTint(0x00ffff);
+                this.time.delayedCall(3000, () => {
+                    this.isInvincible = false;
+                    this.player.clearTint();
+                });
+            } else if (this.charKey === 'gunner') {
+                // Grenade - AOE damage
+                for (let i = -2; i <= 2; i++) {
+                    const bullet = this.bullets.create(
+                        this.player.x + this.facing * 30,
+                        this.player.y - 20,
+                        'gunner_bullet'
+                    );
+                    bullet.setVelocityX(this.facing * 200);
+                    bullet.setVelocityY(-100 + i * 40);
+                    bullet.damage = 2;
+                    this.time.delayedCall(800, () => {
+                        if (bullet && bullet.active) bullet.destroy();
+                    });
+                }
+            } else if (this.charKey === 'archer') {
+                // Arrow Rain
+                for (let i = 0; i < 8; i++) {
+                    this.time.delayedCall(i * 100, () => {
+                        const arrow = this.bullets.create(
+                            this.player.x + Phaser.Math.Between(-50, 50),
+                            10,
+                            'arrow'
+                        );
+                        arrow.setVelocityY(200);
+                        arrow.damage = 2;
+                        arrow.setAngle(90);
+                        this.time.delayedCall(1500, () => {
+                            if (arrow && arrow.active) arrow.destroy();
+                        });
+                    });
+                }
+            } else if (this.charKey === 'warrior') {
+                // Blade Storm - dash with damage
+                this.player.setVelocityX(this.facing * 300);
+                this.isInvincible = true;
+                this.player.setTint(0xff0000);
+
+                // Create slash trail
+                for (let i = 0; i < 5; i++) {
+                    this.time.delayedCall(i * 50, () => {
+                        const slash = this.bullets.create(
+                            this.player.x,
+                            this.player.y,
+                            'slash'
+                        );
+                        slash.damage = 3;
+                        slash.body.setAllowGravity(false);
+                        this.tweens.add({
+                            targets: slash,
+                            alpha: 0,
+                            duration: 300,
+                            onComplete: () => slash.destroy()
+                        });
+                    });
+                }
+
+                this.time.delayedCall(400, () => {
+                    this.isInvincible = false;
+                    this.player.clearTint();
+                });
+            }
+
+            // Screen shake
+            this.cameras.main.shake(200, 0.01);
+        }
+
+        updateEnemies(time, delta) {
+            this.enemies.children.each(enemy => {
+                if (!enemy || !enemy.active) return;
+
+                // Animation
+                enemy.animFrame = (enemy.animFrame + delta / 300) % 2;
+                if (enemy.type !== 'tank' && enemy.type !== 'boss') {
+                    enemy.setTexture(enemy.type + '_' + Math.floor(enemy.animFrame));
+                }
+
+                // Movement
+                if (enemy.type === 'demon') {
+                    // Flying pattern
+                    enemy.y += Math.sin(time / 500) * 0.5;
+                    enemy.x += enemy.direction * 0.5;
+                    if (enemy.x < 50 || enemy.x > this.stageLen - 50) {
+                        enemy.direction *= -1;
+                    }
+                } else if (enemy.type !== 'boss') {
+                    enemy.setVelocityX(enemy.direction * 30);
+                    if (enemy.body.blocked.left || enemy.body.blocked.right) {
+                        enemy.direction *= -1;
+                    }
+                }
+
+                // Shooting
+                const dist = Phaser.Math.Distance.Between(
+                    enemy.x, enemy.y, this.player.x, this.player.y
+                );
+
+                enemy.shootTimer += delta;
+                if (dist < 200 && enemy.shootTimer > 2000) {
+                    enemy.shootTimer = 0;
+                    this.enemyShoot(enemy);
+                }
+
+                // Boss behavior
+                if (enemy.isBoss) {
+                    if (dist < 300) {
+                        enemy.setVelocityX(enemy.x > this.player.x ? -20 : 20);
+                    }
+                }
+
+                // Flip sprite based on direction
+                enemy.setFlipX(enemy.direction < 0);
+            });
+        }
+
+        enemyShoot(enemy) {
+            const bullet = this.enemyBullets.create(enemy.x, enemy.y, 'enemy_bullet');
+            const angle = Phaser.Math.Angle.Between(
+                enemy.x, enemy.y, this.player.x, this.player.y
+            );
+            bullet.setVelocity(
+                Math.cos(angle) * 100,
+                Math.sin(angle) * 100
+            );
+            bullet.body.setAllowGravity(false);
+
+            this.time.delayedCall(3000, () => {
+                if (bullet && bullet.active) bullet.destroy();
+            });
+        }
+
+        hitEnemy(bullet, enemy) {
+            bullet.destroy();
+
+            enemy.hp -= bullet.damage || 1;
+            enemy.setTint(0xff0000);
+            this.time.delayedCall(100, () => {
+                if (enemy && enemy.active) enemy.clearTint();
+            });
+
+            if (enemy.hp <= 0) {
+                // Drop coins
+                const coinCount = enemy.isBoss ? 20 : 3;
+                for (let i = 0; i < coinCount; i++) {
+                    const coin = this.coins.create(
+                        enemy.x + Phaser.Math.Between(-20, 20),
+                        enemy.y,
+                        'coin_0'
+                    );
+                    coin.setVelocityY(-100);
+                    coin.animFrame = 0;
+                }
+
+                this.score += enemy.isBoss ? 500 : 50;
+
+                // Sparkle effect
+                for (let i = 0; i < 5; i++) {
+                    const spark = this.add.sprite(enemy.x, enemy.y, 'sparkle');
+                    this.tweens.add({
+                        targets: spark,
+                        x: spark.x + Phaser.Math.Between(-30, 30),
+                        y: spark.y + Phaser.Math.Between(-30, 30),
+                        alpha: 0,
+                        duration: 300,
+                        onComplete: () => spark.destroy()
+                    });
+                }
+
+                enemy.destroy();
+            }
+        }
+
+        touchEnemy(player, enemy) {
+            if (this.isInvincible) return;
+
+            // Jump on enemy
+            if (player.body.velocity.y > 0 && player.y < enemy.y - 10) {
+                enemy.hp -= 1;
+                player.setVelocityY(-150);
+
+                if (enemy.hp <= 0) {
+                    this.score += 50;
+                    const coin = this.coins.create(enemy.x, enemy.y, 'coin_0');
+                    coin.animFrame = 0;
+                    enemy.destroy();
+                }
+            } else {
+                this.takeDamage();
+            }
+        }
+
+        hitByBullet(player, bullet) {
+            bullet.destroy();
+            if (!this.isInvincible) {
+                this.takeDamage();
+            }
+        }
+
+        takeDamage() {
+            if (this.isInvincible) return;
+
+            this.hp--;
+            this.updateHearts();
+
+            this.isInvincible = true;
+            this.player.setTint(0xff0000);
+
+            // Knockback
+            this.player.setVelocityX(-this.facing * 100);
+            this.player.setVelocityY(-100);
+
+            // Flash effect
+            let flashes = 0;
+            const flashInterval = this.time.addEvent({
+                delay: 100,
+                repeat: 7,
+                callback: () => {
+                    flashes++;
+                    this.player.setAlpha(flashes % 2 === 0 ? 1 : 0.3);
+                }
+            });
+
+            this.time.delayedCall(800, () => {
+                this.isInvincible = false;
+                this.player.clearTint();
+                this.player.setAlpha(1);
+            });
+
+            this.cameras.main.shake(100, 0.02);
+
+            if (this.hp <= 0) {
+                this.die();
+            }
+        }
+
+        updateHearts() {
+            this.hearts.forEach((heart, i) => {
+                heart.setAlpha(i < this.hp ? 1 : 0.3);
+            });
+        }
+
+        collectCoin(player, coin) {
+            coin.destroy();
+            this.coinsCollected++;
+            this.score += 10;
+            gameData.coins++;
+            save();
+            this.coinText.setText(`Coins: ${this.coinsCollected}`);
+
+            // Sparkle
+            const spark = this.add.sprite(coin.x, coin.y, 'sparkle');
+            this.tweens.add({
+                targets: spark,
+                y: spark.y - 20,
+                alpha: 0,
+                duration: 300,
+                onComplete: () => spark.destroy()
+            });
+        }
+
+        collectItem(player, item) {
+            if (item.texture.key === 'health') {
+                if (this.hp < this.maxHp) {
+                    this.hp++;
+                    this.updateHearts();
+                    item.destroy();
+                }
+            } else if (item.texture.key === 'star') {
+                this.isInvincible = true;
+                this.player.setTint(0xffd700);
+                this.time.delayedCall(5000, () => {
+                    this.isInvincible = false;
+                    this.player.clearTint();
+                });
+                item.destroy();
+            }
+        }
+
+        win() {
+            gameData.score += this.score;
+            if (gameData.score > gameData.highScore) {
+                gameData.highScore = gameData.score;
+            }
+
+            // Unlock next stage
+            if (gameData.stage < STAGES.length) {
+                gameData.unlockedStages[gameData.stage] = true;
+            }
+            save();
+
+            this.scene.start('Victory', {
+                score: this.score,
+                coins: this.coinsCollected,
+                stage: gameData.stage
+            });
+        }
+
+        die() {
+            this.scene.start('GameOver', {
+                score: this.score,
+                coins: this.coinsCollected
+            });
+        }
+    }
+
+    // ===== VICTORY SCENE =====
+    class VictoryScene extends Phaser.Scene {
+        constructor() { super('Victory'); }
+
+        create(data) {
+            this.cameras.main.setBackgroundColor(0x1a1a2e);
+
+            this.add.text(GAME_W / 2, 40, 'STAGE CLEAR!', {
+                fontSize: '20px',
+                fontFamily: 'monospace',
+                color: '#ffd700'
+            }).setOrigin(0.5);
+
+            this.add.text(GAME_W / 2, 80, `Score: ${data.score}`, {
+                fontSize: '12px',
+                fontFamily: 'monospace',
+                color: '#fff'
+            }).setOrigin(0.5);
+
+            this.add.text(GAME_W / 2, 100, `Coins: ${data.coins}`, {
+                fontSize: '10px',
+                fontFamily: 'monospace',
+                color: '#ffd700'
+            }).setOrigin(0.5);
+
+            // Character celebration
+            const char = gameData.selectedChar;
+            const sprite = this.add.sprite(GAME_W / 2, 140, char + '_idle_0');
+            this.tweens.add({
+                targets: sprite,
+                y: 130,
+                duration: 500,
+                yoyo: true,
+                repeat: -1
+            });
+
+            // Next stage button
+            if (data.stage < STAGES.length) {
+                const nextBtn = this.add.sprite(GAME_W / 2, 185, 'button').setInteractive({ useHandCursor: true });
+                this.add.text(GAME_W / 2, 185, 'NEXT STAGE', {
+                    fontSize: '8px',
+                    fontFamily: 'monospace',
+                    color: '#fff'
+                }).setOrigin(0.5);
+
+                nextBtn.on('pointerdown', () => {
+                    gameData.stage++;
+                    save();
+                    this.scene.start('Game');
+                });
+            } else {
+                this.add.text(GAME_W / 2, 180, 'ALL STAGES COMPLETE!', {
+                    fontSize: '10px',
+                    fontFamily: 'monospace',
+                    color: '#00ff00'
+                }).setOrigin(0.5);
+            }
+
+            // Menu button
+            const menuBtn = this.add.sprite(GAME_W / 2, 215, 'exit_btn').setInteractive({ useHandCursor: true });
+            this.add.text(GAME_W / 2, 215, 'MENU', {
+                fontSize: '8px',
+                fontFamily: 'monospace',
+                color: '#fff'
+            }).setOrigin(0.5);
+
+            menuBtn.on('pointerdown', () => this.scene.start('Menu'));
+        }
+    }
+
+    // ===== GAME OVER SCENE =====
+    class GameOverScene extends Phaser.Scene {
+        constructor() { super('GameOver'); }
+
+        create(data) {
+            this.cameras.main.setBackgroundColor(0x1a1a2e);
+
+            this.add.text(GAME_W / 2, 60, 'GAME OVER', {
+                fontSize: '20px',
+                fontFamily: 'monospace',
+                color: '#ff4444'
+            }).setOrigin(0.5);
+
+            this.add.text(GAME_W / 2, 100, `Score: ${data.score}`, {
+                fontSize: '12px',
+                fontFamily: 'monospace',
+                color: '#fff'
+            }).setOrigin(0.5);
+
+            this.add.text(GAME_W / 2, 120, `Coins Kept: ${data.coins}`, {
+                fontSize: '10px',
+                fontFamily: 'monospace',
+                color: '#ffd700'
+            }).setOrigin(0.5);
+
+            // Retry button
+            const retryBtn = this.add.sprite(GAME_W / 2, 160, 'button').setInteractive({ useHandCursor: true });
+            this.add.text(GAME_W / 2, 160, 'RETRY', {
+                fontSize: '10px',
+                fontFamily: 'monospace',
+                color: '#fff'
+            }).setOrigin(0.5);
+
+            retryBtn.on('pointerdown', () => this.scene.start('Game'));
+
+            // Menu button
+            const menuBtn = this.add.sprite(GAME_W / 2, 195, 'exit_btn').setInteractive({ useHandCursor: true });
+            this.add.text(GAME_W / 2, 195, 'MENU', {
+                fontSize: '8px',
+                fontFamily: 'monospace',
+                color: '#fff'
+            }).setOrigin(0.5);
+
+            menuBtn.on('pointerdown', () => this.scene.start('Menu'));
+        }
+    }
+
+    // ===== GAME CONFIG =====
+    const config = {
+        type: Phaser.AUTO,
+        width: GAME_W,
+        height: GAME_H,
+        parent: 'game-container',
+        pixelArt: true,
+        physics: {
+            default: 'arcade',
+            arcade: {
+                gravity: { y: GRAVITY },
+                debug: false
+            }
+        },
+        scale: {
+            mode: Phaser.Scale.FIT,
+            autoCenter: Phaser.Scale.CENTER_BOTH,
+            zoom: SCALE
+        },
+        scene: [BootScene, MenuScene, CharSelectScene, StageSelectScene, GameScene, VictoryScene, GameOverScene]
+    };
+
+    new Phaser.Game(config);
+};
+    </script>
+</body>
+</html>
